@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q-러닝 그리드 월드 (MVP)</title>
+<style>
+  body { font-family: "Noto Sans KR", "Apple SD Gothic Neo", sans-serif; margin: 0; background: #f4f5f7; color: #222; }
+  header { background: #2d3a4a; color: #fff; padding: 14px 24px; font-size: 20px; font-weight: 700; }
+  main { display: flex; gap: 24px; padding: 24px; flex-wrap: wrap; }
+  .panel { background: #fff; border-radius: 8px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  label { display: block; margin: 12px 0 4px; font-size: 14px; }
+  input[type=range] { width: 200px; }
+  button { margin-top: 16px; padding: 8px 16px; font-size: 15px; cursor: pointer; }
+  #info { margin-top: 10px; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>Q-러닝 그리드 월드 시각화 (MVP)</header>
+<main>
+  <div class="panel">
+    <label>학습률 α: <span id="aV">0.5</span></label>
+    <input type="range" id="alpha" min="0.05" max="1" step="0.05" value="0.5">
+    <label>할인율 γ: <span id="gV">0.9</span></label>
+    <input type="range" id="gamma" min="0" max="0.99" step="0.01" value="0.9">
+    <label>탐색률 ε: <span id="eV">0.2</span></label>
+    <input type="range" id="eps" min="0" max="1" step="0.05" value="0.2">
+    <label>에피소드 수</label>
+    <input type="number" id="episodes" value="200" min="1" max="2000">
+    <br>
+    <button id="start">학습 시작</button>
+    <button id="reset">초기화</button>
+    <div id="info">에피소드 0</div>
+  </div>
+  <div class="panel">
+    <canvas id="grid" width="400" height="400"></canvas>
+  </div>
+  <div class="panel">
+    <div>에피소드별 누적 보상</div>
+    <canvas id="chart" width="360" height="220"></canvas>
+  </div>
+</main>
+<script>
+const MAP = ["S...#", ".#...", ".#.#.", "...#X", "#...G"];
+const R = MAP.length, C = MAP[0].length, CELL = 80;
+const ACT = [[-1,0],[0,1],[1,0],[0,-1]];
+let Q, start, pos, ep, stepInEp, epReward, rewards, running = false, timer;
+for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) if (MAP[r][c] === "S") start = [r, c];
+
+function reset() {
+  Q = Array.from({length: R}, () => Array.from({length: C}, () => [0,0,0,0]));
+  pos = [...start]; ep = 0; stepInEp = 0; epReward = 0; rewards = [];
+  running = false; clearInterval(timer); draw(); drawChart();
+  document.getElementById("info").textContent = "에피소드 0";
+}
+function step() {
+  const a = Math.random() < +eps.value ? Math.floor(Math.random()*4)
+    : Q[pos[0]][pos[1]].indexOf(Math.max(...Q[pos[0]][pos[1]]));
+  let nr = pos[0] + ACT[a][0], nc = pos[1] + ACT[a][1], rew = -0.1, done = false;
+  if (nr < 0 || nr >= R || nc < 0 || nc >= C || MAP[nr][nc] === "#") { nr = pos[0]; nc = pos[1]; rew = -0.5; }
+  if (MAP[nr][nc] === "G") { rew = 10; done = true; }
+  if (MAP[nr][nc] === "X") { rew = -10; done = true; }
+  const target = done ? rew : rew + +gamma.value * Math.max(...Q[nr][nc]);
+  Q[pos[0]][pos[1]][a] += +alpha.value * (target - Q[pos[0]][pos[1]][a]);
+  pos = [nr, nc]; epReward += rew; stepInEp++;
+  if (done || stepInEp >= 100) {
+    rewards.push(epReward); ep++; pos = [...start]; stepInEp = 0; epReward = 0;
+    document.getElementById("info").textContent = "에피소드 " + ep;
+    drawChart();
+    if (ep >= +episodes.value) { running = false; clearInterval(timer); }
+  }
+}
+function draw() {
+  const g = grid.getContext("2d");
+  let maxAbs = 0.01;
+  Q.forEach(row => row.forEach(q => maxAbs = Math.max(maxAbs, Math.abs(Math.max(...q)))));
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+    const t = MAP[r][c], v = Math.max(...Q[r][c]) / maxAbs;
+    g.fillStyle = t === "#" ? "#444" : t === "G" ? "#f6c344" : t === "X" ? "#d9534f"
+      : v >= 0 ? `rgba(46,160,67,${v})` : `rgba(217,83,79,${-v})`;
+    g.fillRect(c*CELL, r*CELL, CELL, CELL);
+    g.strokeStyle = "#999"; g.strokeRect(c*CELL, r*CELL, CELL, CELL);
+    g.fillStyle = "#000"; g.font = "13px sans-serif";
+    if (t !== "#") g.fillText(Math.max(...Q[r][c]).toFixed(2), c*CELL+20, r*CELL+45);
+  }
+  g.fillStyle = "#1f6feb"; g.beginPath();
+  g.arc(pos[1]*CELL+40, pos[0]*CELL+40, 14, 0, Math.PI*2); g.fill();
+}
+function drawChart() {
+  const g = chart.getContext("2d"); g.clearRect(0,0,360,220);
+  g.strokeStyle = "#ccc"; g.strokeRect(30,10,320,190);
+  if (rewards.length < 2) return;
+  const mn = Math.min(...rewards), mx = Math.max(...rewards);
+  g.strokeStyle = "#1f6feb"; g.beginPath();
+  rewards.forEach((v,i) => {
+    const x = 30 + i/(rewards.length-1)*320, y = 200 - (v-mn)/(mx-mn||1)*190;
+    i ? g.lineTo(x,y) : g.moveTo(x,y);
+  });
+  g.stroke();
+}
+["alpha","gamma","eps"].forEach((id,i) => document.getElementById(id).oninput = e =>
+  document.getElementById(["aV","gV","eV"][i]).textContent = e.target.value);
+document.getElementById("start").onclick = () => {
+  if (running) return; running = true;
+  timer = setInterval(() => { for (let i = 0; i < 5 && running; i++) step(); draw(); }, 30);
+};
+document.getElementById("reset").onclick = reset;
+reset();
+</script>
+</body>
+</html>

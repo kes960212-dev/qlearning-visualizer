@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q-러닝 탐험실 · 그리드 월드에서 Q값이 자라는 과정</title>
+<style>
+:root{
+  --bg:#f3f1ec; --card:#fffdf8; --ink:#1f2328; --sub:#5f6670; --line:#e2ded4;
+  --blue:#2463eb; --orange:#e8780c; --green:#1f9d55; --red:#d6453d; --gold:#e5a50a; --wall:#3b3f46;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Pretendard","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-size:14px}
+header{padding:18px 28px 10px;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+header h1{margin:0;font-size:22px;letter-spacing:-.3px}
+header p{margin:0;color:var(--sub)}
+.db-state{margin-left:auto;font-size:12px;color:var(--sub)}
+.db-state b{color:var(--green)}
+.wrap{display:grid;grid-template-columns:270px minmax(420px,1fr) 360px;gap:16px;padding:8px 28px 28px;align-items:start}
+@media (max-width:1180px){.wrap{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 16px 14px;margin-bottom:16px}
+.card h2{font-size:14px;margin:0 0 10px;display:flex;align-items:center;gap:6px}
+.card h2 small{font-weight:400;color:var(--sub)}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+select,input[type=text],input[type=number]{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;width:100%}
+.param{margin:10px 0 2px}
+.param .top{display:flex;justify-content:space-between}
+.param .top b{font-variant-numeric:tabular-nums}
+.param .hint{font-size:12px;color:var(--sub);margin-top:2px}
+input[type=range]{width:100%;accent-color:var(--blue)}
+button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:7px;padding:7px 10px;cursor:pointer}
+button:hover{border-color:#b9b3a5}
+button.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+.tools button{padding:5px 8px;font-size:13px}
+.tools button.on{outline:2px solid var(--blue);outline-offset:1px}
+.check{display:flex;gap:6px;align-items:center;margin:4px 0;font-size:13px}
+.stage{position:relative}
+canvas#grid{display:block;margin:0 auto;max-width:100%;cursor:pointer}
+.status{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;justify-content:center}
+.pill{background:#efece4;border-radius:999px;padding:5px 11px;font-variant-numeric:tabular-nums}
+.pill.explore{background:#fde8d2;color:#9a4a00}
+.pill.exploit{background:#dcebff;color:#173f9a}
+.legend{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;margin-top:10px;font-size:12px;color:var(--sub)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px}
+.formula{font-family:"Cambria Math","Times New Roman",serif;font-size:16px;line-height:1.7;background:#f8f6f0;border-radius:8px;padding:10px 12px}
+.formula .lbl{font-family:inherit}
+.num{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.9;margin-top:8px}
+.t-q{color:var(--blue);font-weight:700}
+.t-r{color:var(--green);font-weight:700}
+.t-max{color:var(--orange);font-weight:700}
+.t-td{background:#fff1b8;border-radius:4px;padding:0 3px}
+.t-a{color:#7c3aed;font-weight:700}
+.flash{animation:flash .5s ease}
+@keyframes flash{from{background:#fff1b8}to{background:transparent}}
+.explain{font-size:12.5px;color:var(--sub);margin-top:6px;line-height:1.55}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{border-bottom:1px solid var(--line);padding:5px 4px;text-align:center;font-variant-numeric:tabular-nums}
+th{color:var(--sub);font-weight:600}
+.qtab td.best{background:#dcf3e4;font-weight:700}
+canvas#chart{width:100%;height:170px;display:block}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1f2328;color:#fff;padding:9px 16px;border-radius:8px;opacity:0;transition:.3s;pointer-events:none}
+.toast.show{opacity:1}
+.mvp-link{font-size:12px;color:var(--sub)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Q-러닝 탐험실</h1>
+  <p>에이전트가 그리드 월드를 돌아다니며 Q값을 하나씩 고쳐 가는 과정을 눈으로 확인합니다</p>
+  <span class="db-state" id="dbState">DB 연결 확인 중…</span>
+</header>
+
+<div class="wrap">
+  <!-- 왼쪽: 제어 -->
+  <section>
+    <div class="card">
+      <h2>맵 <small>Supabase 프리셋</small></h2>
+      <select id="presetSel"></select>
+      <div class="row tools" style="margin-top:10px" id="tools">
+        <button data-t="." title="빈 칸">⬜ 빈칸</button>
+        <button data-t="#" title="벽">⬛ 벽</button>
+        <button data-t="X" title="함정 (-10)">🔥 함정</button>
+        <button data-t="G" title="목표 (+10)">⭐ 목표</button>
+        <button data-t="S" title="출발점">🚩 출발</button>
+      </div>
+      <div class="explain" id="editHint">도구를 고른 뒤 격자를 클릭하면 맵을 바꿀 수 있습니다. 맵을 바꾸면 Q값은 0으로 초기화됩니다.</div>
+      <div class="row" style="margin-top:8px">
+        <input type="text" id="presetName" placeholder="새 맵 이름" style="flex:1">
+        <button id="savePreset">맵 저장</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>하이퍼파라미터</h2>
+      <div class="param"><div class="top"><span><span class="t-a">α</span> 학습률</span><b id="alphaV"></b></div>
+        <input type="range" id="alpha" min="0.05" max="1" step="0.05" value="0.5">
+        <div class="hint">새 경험을 얼마나 크게 반영할지</div></div>
+      <div class="param"><div class="top"><span>γ 할인율</span><b id="gammaV"></b></div>
+        <input type="range" id="gamma" min="0" max="0.99" step="0.01" value="0.9">
+        <div class="hint">먼 미래 보상을 얼마나 중요하게 볼지</div></div>
+      <div class="param"><div class="top"><span>ε 탐색률</span><b id="epsV"></b></div>
+        <input type="range" id="eps" min="0" max="1" step="0.05" value="0.3">
+        <div class="hint">무작위로 새 길을 시도할 확률</div></div>
+      <label class="check"><input type="checkbox" id="decay" checked> 에피소드마다 ε 줄이기 (×0.98, 최소 0.02)</label>
+      <div class="param"><div class="top"><span>목표 에피소드</span></div>
+        <input type="number" id="episodes" min="1" max="5000" value="150"></div>
+    </div>
+
+    <div class="card">
+      <h2>실행</h2>
+      <div class="row">
+        <button class="primary" id="play" style="flex:1">▶ 학습 시작</button>
+        <button id="stepBtn" title="한 걸음">⏭ 한 걸음</button>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <button id="epBtn" style="flex:1">⏩ 에피소드 1회</button>
+        <button id="resetBtn">⟲ 초기화</button>
+      </div>
+      <div class="param"><div class="top"><span>애니메이션 속도</span><b id="speedV"></b></div>
+        <input type="range" id="speed" min="1" max="10" step="1" value="4"></div>
+      <label class="check"><input type="checkbox" id="showNum"> 칸마다 네 방향 Q값 숫자 보기</label>
+      <label class="check"><input type="checkbox" id="showPolicy" checked> 현재 정책(최선 행동) 화살표</label>
+      <label class="check"><input type="checkbox" id="showTrail" checked> 이번 에피소드 이동 경로</label>
+    </div>
+  </section>
+
+  <!-- 가운데: 그리드 -->
+  <section>
+    <div class="card stage">
+      <canvas id="grid"></canvas>
+      <div class="status">
+        <span class="pill" id="sEp">에피소드 0</span>
+        <span class="pill" id="sStep">걸음 0</span>
+        <span class="pill" id="sRew">누적 보상 0.0</span>
+        <span class="pill" id="sEps">ε 0.30</span>
+        <span class="pill" id="sMode">대기 중</span>
+      </div>
+      <div class="legend">
+        <span><i style="background:#1f9d55"></i>Q값 높음</span>
+        <span><i style="background:#d6453d"></i>Q값 낮음</span>
+        <span><i style="border:3px solid #2463eb"></i>현재 상태 s</span>
+        <span><i style="border:3px solid #e8780c"></i>다음 상태 s′</span>
+        <span>⭐ +10 · 🔥 −10 · 한 걸음 −0.1 · 벽 충돌 −0.5</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>에피소드별 누적 보상 <small>회색: 원값 · 파랑: 최근 10회 평균</small></h2>
+      <canvas id="chart"></canvas>
+    </div>
+  </section>
+
+  <!-- 오른쪽: 수식과 기록 -->
+  <section>
+    <div class="card">
+      <h2>방금 일어난 Q값 갱신</h2>
+      <div class="formula">
+        <span class="t-q">Q(s,a)</span> ← <span class="t-q">Q(s,a)</span> + <span class="t-a">α</span>[ <span class="t-r">r</span> + γ·<span class="t-max">max<sub>a′</sub>Q(s′,a′)</span> − <span class="t-q">Q(s,a)</span> ]
+      </div>
+      <div class="num" id="calc">아직 행동하지 않았습니다. ⏭ 한 걸음을 눌러 보세요.</div>
+      <div class="explain" id="calcExplain"></div>
+    </div>
+
+    <div class="card">
+      <h2>선택한 칸의 Q 테이블 <small id="selLabel">(격자를 클릭)</small></h2>
+      <table class="qtab"><thead><tr><th>행동</th><th>↑ 위</th><th>→ 오른쪽</th><th>↓ 아래</th><th>← 왼쪽</th></tr></thead>
+      <tbody><tr><th>Q값</th><td id="q0">-</td><td id="q1">-</td><td id="q2">-</td><td id="q3">-</td></tr></tbody></table>
+    </div>
+
+    <div class="card">
+      <h2>학습 기록 <small>Supabase runs 테이블</small></h2>
+      <div class="row">
+        <input type="text" id="nick" placeholder="닉네임" style="flex:1">
+        <button id="saveRun" disabled>결과 저장</button>
+      </div>
+      <div class="explain" id="runSummary">목표 에피소드를 다 돌리면 결과를 저장할 수 있습니다.</div>
+      <table style="margin-top:8px"><thead><tr><th>닉네임</th><th>맵</th><th>α/γ/ε</th><th>성공률</th><th>평균 걸음</th></tr></thead>
+      <tbody id="runsBody"><tr><td colspan="5">불러오는 중…</td></tr></tbody></table>
+      <div class="explain"><a class="mvp-link" href="./mvp/">처음 만든 MVP 버전 보기</a></div>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ---------- Supabase REST (SDK 없이 fetch로 사용) ---------- */
+const SB_URL = "https://xetpvgqxljvonyrixodw.supabase.co";
+const SB_KEY = "sb_publishable_1KccE4sKwKS9lRc8ORV56Q_fBnDjbtC";
+async function sb(path, opt = {}) {
+  const res = await fetch(`${SB_URL}/rest/v1/${path}`, {
+    ...opt,
+    headers: { apikey: SB_KEY, "Content-Type": "application/json", Prefer: "return=representation", ...(opt.headers || {}) }
+  });
+  if (!res.ok) throw new Error(await res.text());
+  const text = await res.text();          // return=minimal이면 본문이 비어 있음
+  return text ? JSON.parse(text) : null;
+}
+
+/* ---------- 상태 ---------- */
+const $ = id => document.getElementById(id);
+const ACTS = [[-1,0],[0,1],[1,0],[0,-1]];
+const ARROW = ["↑","→","↓","←"];
+const MAX_STEPS = 100;
+const FALLBACK = [{name:"기본 미로 5x5",rows:5,cols:5,grid:["S...#",".#...",".#.#.","...#X","#...G"]}];
+let presets = [], map = [], R = 5, C = 5, Q = [];
+let pos, startPos, ep = 0, stepN = 0, epRew = 0, eps = 0.3, rewards = [], successes = [], stepsLog = [];
+let trail = [], last = null, selected = null, tool = null, running = false, finished = false, presetName = "";
+let lastT = 0, acc = 0;
+
+const SPEEDS = [ // [간격(ms), 프레임당 걸음]
+  null,[600,1],[300,1],[150,1],[60,1],[25,1],[0,1],[0,4],[0,20],[0,80],[0,400]];
+const SPEED_LABEL = ["", "아주 느리게", "느리게", "조금 느리게", "보통", "조금 빠르게", "빠르게", "더 빠르게", "아주 빠르게", "번개", "즉시"];
+
+function loadMap(p) {
+  presetName = p.name;
+  R = p.rows; C = p.cols;
+  map = p.grid.map(row => row.split(""));
+  resetLearning();
+}
+function findStart() {
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) if (map[r][c] === "S") return [r, c];
+  map[0][0] = "S"; return [0, 0];
+}
+function resetLearning() {
+  Q = Array.from({length:R}, () => Array.from({length:C}, () => [0,0,0,0]));
+  startPos = findStart(); pos = [...startPos];
+  ep = 0; stepN = 0; epRew = 0; eps = +$("eps").value;
+  rewards = []; successes = []; stepsLog = []; trail = [[...pos]]; last = null;
+  finished = false; stop();
+  $("saveRun").disabled = true;
+  $("runSummary").textContent = "목표 에피소드를 다 돌리면 결과를 저장할 수 있습니다.";
+  $("calc").textContent = "아직 행동하지 않았습니다. ⏭ 한 걸음을 눌러 보세요.";
+  $("calcExplain").textContent = "";
+  sizeCanvas(); render();
+}
+
+/* ---------- Q-러닝 한 걸음 ---------- */
+function argmaxRandom(q) {
+  const m = Math.max(...q); const idx = q.map((v,i) => v === m ? i : -1).filter(i => i >= 0);
+  return idx[Math.floor(Math.random() * idx.length)];
+}
+function stepOnce() {
+  if (finished) return;
+  const [r, c] = pos;
+  const explore = Math.random() < eps;
+  const a = explore ? Math.floor(Math.random() * 4) : argmaxRandom(Q[r][c]);
+  let nr = r + ACTS[a][0], nc = c + ACTS[a][1], rew = -0.1, done = false, bump = false;
+  if (nr < 0 || nr >= R || nc < 0 || nc >= C || map[nr][nc] === "#") { nr = r; nc = c; rew = -0.5; bump = true; }
+  const cell = map[nr][nc];
+  if (cell === "G") { rew = 10; done = true; }
+  else if (cell === "X") { rew = -10; done = true; }
+  const old = Q[r][c][a];
+  const maxNext = done ? 0 : Math.max(...Q[nr][nc]);
+  const target = rew + +$("gamma").value * maxNext;
+  const td = target - old;
+  const alpha = +$("alpha").value;
+  Q[r][c][a] = old + alpha * td;
+  last = { s:[r,c], a, s2:[nr,nc], rew, old, maxNext, target, td, alpha, gamma:+$("gamma").value,
+           neu: Q[r][c][a], done, explore, bump, cell, eps };
+  pos = [nr, nc]; stepN++; epRew += rew; trail.push([nr, nc]);
+  if (done || stepN >= MAX_STEPS) endEpisode(cell === "G");
+}
+function endEpisode(success) {
+  rewards.push(+epRew.toFixed(2)); successes.push(success ? 1 : 0); stepsLog.push(stepN);
+  ep++; stepN = 0; epRew = 0; pos = [...startPos]; trail = [[...pos]];
+  if ($("decay").checked) eps = Math.max(0.02, eps * 0.98);
+  if (ep >= +$("episodes").value) finish();
+}
+function finish() {
+  finished = true; stop();
+  const k = Math.min(20, rewards.length);
+  const sr = successes.slice(-k).reduce((a,b)=>a+b,0) / k;
+  const okSteps = stepsLog.slice(-k).filter((_,i) => successes.slice(-k)[i]);
+  const avg = okSteps.length ? okSteps.reduce((a,b)=>a+b,0)/okSteps.length : null;
+  window.result = { success_rate: sr, avg_steps: avg, final_reward: rewards[rewards.length-1] };
+  $("runSummary").innerHTML = `학습 완료! 마지막 ${k}회 기준 성공률 <b>${Math.round(sr*100)}%</b>, ` +
+    `성공 시 평균 <b>${avg ? avg.toFixed(1) : "-"}</b>걸음. 결과를 저장해 다른 설정과 비교해 보세요.`;
+  $("saveRun").disabled = false;
+  toast("목표 에피소드를 모두 마쳤습니다");
+}
+
+/* ---------- 실행 루프 ---------- */
+function loop(t) {
+  if (!running) return;
+  const [gap, per] = SPEEDS[+$("speed").value];
+  if (gap === 0) { for (let i = 0; i < per && running && !finished; i++) stepOnce(); render(); }
+  else if (t - lastT >= gap) { lastT = t; stepOnce(); render(); }
+  if (finished) { render(); return; }
+  requestAnimationFrame(loop);
+}
+function play() {
+  if (finished) resetLearning();
+  running = true; $("play").textContent = "⏸ 일시정지"; requestAnimationFrame(loop);
+}
+function stop() { running = false; $("play").textContent = finished ? "▶ 다시 학습" : "▶ 학습 계속"; if (ep === 0 && stepN === 0) $("play").textContent = "▶ 학습 시작"; }
+
+/* ---------- 그리기 ---------- */
+let CS = 80;
+function sizeCanvas() {
+  const cv = $("grid"), box = cv.parentElement.clientWidth - 32;
+  CS = Math.max(46, Math.min(96, Math.floor(Math.min(box, 620) / C)));
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = C * CS * dpr; cv.height = R * CS * dpr;
+  cv.style.width = C * CS + "px"; cv.style.height = R * CS + "px";
+  cv.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+function qColor(v, m) {
+  const t = Math.min(1, Math.abs(v) / m);
+  return v >= 0 ? `rgba(31,157,85,${0.08 + 0.85*t})` : `rgba(214,69,61,${0.08 + 0.85*t})`;
+}
+function render() {
+  const g = $("grid").getContext("2d");
+  g.clearRect(0, 0, C*CS, R*CS);
+  let m = 0.5;
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) for (const v of Q[r][c]) m = Math.max(m, Math.abs(v));
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+    const x = c*CS, y = r*CS, t = map[r][c], cx = x + CS/2, cy = y + CS/2;
+    if (t === "#") { g.fillStyle = "#3b3f46"; g.fillRect(x, y, CS, CS); continue; }
+    if (t === "G" || t === "X") {
+      g.fillStyle = t === "G" ? "#fdf0c2" : "#fbd9d6"; g.fillRect(x, y, CS, CS);
+      g.font = `${CS*0.45}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(t === "G" ? "⭐" : "🔥", cx, cy);
+    } else {
+      // 네 방향 삼각형 = 상태-행동 Q값
+      const tri = [[[x,y],[x+CS,y]],[[x+CS,y],[x+CS,y+CS]],[[x+CS,y+CS],[x,y+CS]],[[x,y+CS],[x,y]]];
+      tri.forEach((p, a) => {
+        g.beginPath(); g.moveTo(cx, cy); g.lineTo(...p[0]); g.lineTo(...p[1]); g.closePath();
+        g.fillStyle = qColor(Q[r][c][a], m); g.fill();
+        g.strokeStyle = "rgba(255,255,255,.7)"; g.lineWidth = 1; g.stroke();
+      });
+      if (last && !last.done && last.s2[0] === r && last.s2[1] === c && !last.bump) {
+        const a = Q[r][c].indexOf(Math.max(...Q[r][c])), p = tri[a];
+        g.beginPath(); g.moveTo(cx, cy); g.lineTo(...p[0]); g.lineTo(...p[1]); g.closePath();
+        g.strokeStyle = "#e8780c"; g.lineWidth = 2.5; g.stroke();
+      }
+      if ($("showNum").checked && CS >= 60) {
+        g.fillStyle = "#1f2328"; g.font = `${Math.max(9, CS*0.13)}px ui-monospace,monospace`;
+        g.textAlign = "center"; g.textBaseline = "middle";
+        const off = CS * 0.3;
+        [[0,-off],[off,0],[0,off],[-off,0]].forEach(([dx,dy],a) => g.fillText(Q[r][c][a].toFixed(1), cx+dx, cy+dy));
+      } else if ($("showPolicy").checked && Q[r][c].some(v => v !== 0)) {
+        const a = Q[r][c].indexOf(Math.max(...Q[r][c]));
+        g.save(); g.translate(cx, cy); g.rotate(a * Math.PI/2);
+        g.fillStyle = "rgba(20,30,40,.75)"; g.beginPath();
+        g.moveTo(0, -CS*0.22); g.lineTo(CS*0.12, -CS*0.04); g.lineTo(-CS*0.12, -CS*0.04); g.closePath(); g.fill();
+        g.fillRect(-CS*0.035, -CS*0.05, CS*0.07, CS*0.2); g.restore();
+      }
+      if (t === "S") { g.font = `${CS*0.25}px sans-serif`; g.textAlign = "left"; g.textBaseline = "top"; g.fillText("🚩", x+3, y+2); }
+    }
+    g.strokeStyle = "#d8d3c7"; g.lineWidth = 1; g.strokeRect(x+.5, y+.5, CS-1, CS-1);
+  }
+  // 이동 경로
+  if ($("showTrail").checked && trail.length > 1) {
+    g.strokeStyle = "rgba(36,99,235,.35)"; g.lineWidth = 3; g.beginPath();
+    trail.forEach(([r,c],i) => { const px = c*CS+CS/2, py = r*CS+CS/2; i ? g.lineTo(px,py) : g.moveTo(px,py); });
+    g.stroke();
+  }
+  // 방금 갱신한 s, s'
+  if (last) {
+    const box = ([r,c], col) => { g.strokeStyle = col; g.lineWidth = 4; g.strokeRect(c*CS+2, r*CS+2, CS-4, CS-4); };
+    box(last.s2, "#e8780c"); box(last.s, "#2463eb");
+  }
+  if (selected) { g.setLineDash([5,4]); g.strokeStyle = "#7c3aed"; g.lineWidth = 2;
+    g.strokeRect(selected[1]*CS+6, selected[0]*CS+6, CS-12, CS-12); g.setLineDash([]); }
+  // 에이전트
+  g.fillStyle = "#2463eb"; g.beginPath(); g.arc(pos[1]*CS+CS/2, pos[0]*CS+CS/2, CS*0.17, 0, Math.PI*2); g.fill();
+  g.fillStyle = "#fff"; g.beginPath(); g.arc(pos[1]*CS+CS/2-CS*0.05, pos[0]*CS+CS/2-CS*0.04, CS*0.035, 0, Math.PI*2);
+  g.arc(pos[1]*CS+CS/2+CS*0.05, pos[0]*CS+CS/2-CS*0.04, CS*0.035, 0, Math.PI*2); g.fill();
+
+  updatePanels();
+}
+function fmt(v) { return (v >= 0 ? "" : "−") + Math.abs(v).toFixed(2); }
+function updatePanels() {
+  $("sEp").textContent = `에피소드 ${ep} / ${$("episodes").value}`;
+  $("sStep").textContent = `걸음 ${stepN}`;
+  $("sRew").textContent = `누적 보상 ${epRew.toFixed(1)}`;
+  $("sEps").textContent = `ε ${eps.toFixed(2)}`;
+  const mode = $("sMode");
+  if (last) { mode.className = "pill " + (last.explore ? "explore" : "exploit");
+    mode.textContent = last.explore ? "🎲 탐색: 무작위 행동" : "🎯 활용: Q값이 가장 큰 행동"; }
+  else { mode.className = "pill"; mode.textContent = "대기 중"; }
+  if (last) {
+    const L = last, s = `(${L.s[0]},${L.s[1]})`;
+    $("calc").innerHTML =
+      `s = ${s}, a = ${ARROW[L.a]}, s′ = (${L.s2[0]},${L.s2[1]})<br>` +
+      `<span class="t-q">Q(s,a)</span> ← <span class="t-q">${fmt(L.old)}</span> + <span class="t-a">${L.alpha}</span> × ` +
+      `[ <span class="t-r">${fmt(L.rew)}</span> + ${L.gamma} × <span class="t-max">${fmt(L.maxNext)}</span> − <span class="t-q">${fmt(L.old)}</span> ]<br>` +
+      `&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;= <span class="t-q">${fmt(L.old)}</span> + <span class="t-a">${L.alpha}</span> × <span class="t-td">${fmt(L.td)}</span>` +
+      ` = <b>${fmt(L.neu)}</b>`;
+    let why = L.cell === "G" ? "목표에 도착해 +10을 받았고 에피소드가 끝났으므로 다음 상태 값은 0으로 봅니다."
+      : L.cell === "X" ? "함정에 빠져 −10을 받았고 에피소드가 끝났습니다. 이 방향의 Q값이 크게 떨어집니다."
+      : L.bump ? "벽이나 경계에 부딪혀 제자리에 머물렀고 −0.5를 받았습니다."
+      : L.maxNext > 0 ? "다음 칸이 이미 좋은 값을 갖고 있어서, 그 기대가 이 칸으로 한 칸 거슬러 전해졌습니다."
+      : "아직 다음 칸에 대한 정보가 없어 걸음 비용(−0.1)만 반영되었습니다.";
+    $("calcExplain").innerHTML = `노란 부분이 시간차 오차(TD error)입니다. ${why}`;
+  }
+  if (selected) {
+    const [r,c] = selected; const q = Q[r][c]; const mx = Math.max(...q);
+    $("selLabel").textContent = `(${r},${c})`;
+    q.forEach((v,i) => { const td = $("q"+i); td.textContent = v.toFixed(3); td.className = (v === mx && q.some(x=>x!==0)) ? "best" : ""; });
+  }
+  drawChart();
+}
+function drawChart() {
+  const cv = $("chart"), w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (cv.width !== w*dpr) { cv.width = w*dpr; cv.height = h*dpr; }
+  const g = cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
+  const L = 34, T = 8, W = w - L - 8, H = h - T - 22;
+  g.strokeStyle = "#e2ded4"; g.fillStyle = "#5f6670"; g.font = "11px sans-serif"; g.lineWidth = 1;
+  const lo = Math.min(-11, ...rewards), hi = Math.max(11, ...rewards);
+  const Y = v => T + (hi - v) / (hi - lo) * H;
+  [10, 0, -10].forEach(v => { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L+W, Y(v)); g.stroke();
+    g.textAlign = "right"; g.textBaseline = "middle"; g.fillText(v, L-5, Y(v)); });
+  const n = Math.max(+$("episodes").value, rewards.length, 2);
+  const X = i => L + i / (n - 1) * W;
+  g.textAlign = "center"; g.textBaseline = "top"; g.fillText("에피소드", L + W/2, T + H + 6);
+  if (!rewards.length) return;
+  g.strokeStyle = "#c9c3b6"; g.beginPath(); rewards.forEach((v,i) => i ? g.lineTo(X(i),Y(v)) : g.moveTo(X(i),Y(v))); g.stroke();
+  g.strokeStyle = "#2463eb"; g.lineWidth = 2.2; g.beginPath();
+  rewards.forEach((_,i) => { const s = rewards.slice(Math.max(0,i-9), i+1); const v = s.reduce((a,b)=>a+b,0)/s.length;
+    i ? g.lineTo(X(i),Y(v)) : g.moveTo(X(i),Y(v)); }); g.stroke();
+}
+
+/* ---------- DB 연동 ---------- */
+async function loadPresets(selectName, keep) {
+  try {
+    presets = await sb("presets?select=name,author,rows,cols,grid&order=id.asc");
+    $("dbState").innerHTML = `<b>●</b> Supabase 연결됨 · 프리셋 ${presets.length}개`;
+  } catch (e) { presets = FALLBACK; $("dbState").textContent = "DB 연결 실패 – 기본 맵으로 실행합니다"; }
+  $("presetSel").innerHTML = presets.map((p,i) => `<option value="${i}">${esc(p.name)}${p.author ? " · " + esc(p.author) : ""}</option>`).join("");
+  const idx = Math.max(0, presets.findIndex(p => p.name === selectName));
+  $("presetSel").value = idx;
+  if (keep) presetName = presets[idx].name; else loadMap(presets[idx]);
+}
+async function loadRuns() {
+  try {
+    const rows = await sb("runs?select=nickname,preset_name,alpha,gamma,epsilon,success_rate,avg_steps&order=created_at.desc&limit=8");
+    $("runsBody").innerHTML = rows.length ? rows.map(r => `<tr><td>${esc(r.nickname||"익명")}</td><td>${esc((r.preset_name||"").replace(/\s*\d+x\d+/,""))}</td>` +
+      `<td>${r.alpha}/${r.gamma}/${r.epsilon}</td><td>${Math.round((r.success_rate||0)*100)}%</td><td>${r.avg_steps ? r.avg_steps.toFixed(1) : "-"}</td></tr>`).join("")
+      : `<tr><td colspan="5">아직 저장된 기록이 없습니다</td></tr>`;
+  } catch (e) { $("runsBody").innerHTML = `<tr><td colspan="5">기록을 불러오지 못했습니다</td></tr>`; }
+}
+async function saveRun() {
+  if (!window.result) return;
+  $("saveRun").disabled = true;
+  try {
+    await sb("runs", { method:"POST", headers:{Prefer:"return=minimal"}, body: JSON.stringify({
+      nickname: ($("nick").value || "익명").slice(0,20), preset_name: presetName.slice(0,40),
+      alpha: +$("alpha").value, gamma: +$("gamma").value, epsilon: +$("eps").value, episodes: ep,
+      ...window.result, reward_curve: rewards }) });
+    toast("학습 기록을 저장했습니다"); loadRuns();
+  } catch (e) { toast("저장 실패: " + e.message.slice(0,60)); $("saveRun").disabled = false; }
+}
+async function savePreset() {
+  const name = $("presetName").value.trim();
+  if (!name) return toast("맵 이름을 입력하세요");
+  if (!map.flat().includes("G")) return toast("목표(⭐) 칸이 하나 이상 있어야 합니다");
+  try {
+    await sb("presets", { method:"POST", headers:{Prefer:"return=minimal"}, body: JSON.stringify({
+      name: name.slice(0,40), author: ($("nick").value || "").slice(0,20) || null, rows:R, cols:C, grid: map.map(r => r.join("")) }) });
+    toast("맵을 저장했습니다"); $("presetName").value = ""; loadPresets(name.slice(0,40), true);
+  } catch (e) { toast("저장 실패: " + e.message.slice(0,60)); }
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])); }
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200); }
+
+/* ---------- 이벤트 ---------- */
+["alpha","gamma","eps"].forEach(id => { const f = () => $(id+"V").textContent = (+$(id).value).toFixed(2); $(id).addEventListener("input", f); f(); });
+$("eps").addEventListener("input", () => { if (ep === 0 && stepN === 0) { eps = +$("eps").value; render(); } });
+const sp = () => $("speedV").textContent = SPEED_LABEL[+$("speed").value]; $("speed").addEventListener("input", sp); sp();
+$("play").onclick = () => running ? stop() : play();
+$("stepBtn").onclick = () => { stop(); if (finished) resetLearning(); stepOnce(); render(); flash(); };
+$("epBtn").onclick = () => { stop(); if (finished) resetLearning(); const e0 = ep; let g = 0; while (ep === e0 && !finished && g++ < 1000) stepOnce(); render(); };
+$("resetBtn").onclick = () => resetLearning();
+$("saveRun").onclick = saveRun; $("savePreset").onclick = savePreset;
+$("presetSel").onchange = e => loadMap(presets[+e.target.value]);
+["showNum","showPolicy","showTrail","episodes"].forEach(id => $(id).addEventListener("input", render));
+document.querySelectorAll("#tools button").forEach(b => b.onclick = () => {
+  tool = tool === b.dataset.t ? null : b.dataset.t;
+  document.querySelectorAll("#tools button").forEach(x => x.classList.toggle("on", x.dataset.t === tool));
+  $("editHint").textContent = tool ? "편집 중: 격자를 클릭하세요. 같은 도구를 다시 누르면 편집이 끝납니다." : "도구를 고른 뒤 격자를 클릭하면 맵을 바꿀 수 있습니다. 맵을 바꾸면 Q값은 0으로 초기화됩니다.";
+});
+$("grid").addEventListener("click", e => {
+  const rect = e.target.getBoundingClientRect();
+  const c = Math.floor((e.clientX - rect.left) / CS), r = Math.floor((e.clientY - rect.top) / CS);
+  if (r < 0 || r >= R || c < 0 || c >= C) return;
+  if (tool) {
+    if (tool === "S") for (const row of map) for (let i = 0; i < row.length; i++) if (row[i] === "S") row[i] = ".";
+    if (map[r][c] === "S" && tool !== "S") return toast("출발점은 다른 칸에 🚩를 놓아 옮기세요");
+    map[r][c] = tool; presetName = "직접 편집한 맵"; resetLearning(); return;
+  }
+  selected = [r, c]; render();
+});
+function flash() { const el = $("calc"); el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+window.addEventListener("resize", () => { sizeCanvas(); render(); });
+
+loadPresets(); loadRuns();
+</script>
+</body>
+</html>
